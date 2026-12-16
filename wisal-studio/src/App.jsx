@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { askAI, AI_ERRORS } from './lib/ai.js';
+import { askAI, getAIStatus, AI_ERRORS } from './lib/ai.js';
+import { buildBackup, parseBackup, mergeBackup, favsToText, BACKUP_ERRORS } from './lib/backup.js';
 import {
   compose, whatsappLink, daysUntil,
   RELATIONS, INTENTS, DIALECTS, relationById,
@@ -75,6 +76,8 @@ export default function App() {
   const [aiMode, setAiMode] = useState(() => store.get('wisal.aiMode', 'fast'));
   const [aiBusy, setAiBusy] = useState(false);
   const [aiResult, setAiResult] = useState(null);
+  const [aiStatus, setAiStatus] = useState(undefined); // undefined=بيتحمّل، null=مش متاح
+  const [backupMsg, setBackupMsg] = useState(null);
   const [occ, setOcc] = useState(() => store.get('wisal.occ', []));
   const [occLabel, setOccLabel] = useState('');
   const [occDate, setOccDate] = useState('');
@@ -86,6 +89,17 @@ export default function App() {
   useEffect(() => { store.set('wisal.favs', favs); }, [favs]);
   useEffect(() => { store.set('wisal.ai', aiOn); }, [aiOn]);
   useEffect(() => { store.set('wisal.aiMode', aiMode); }, [aiMode]);
+  useEffect(() => {
+    if (!aiOn) return undefined;
+    const ac = new AbortController();
+    setAiStatus(undefined);
+    getAIStatus({ signal: ac.signal }).then((st) => {
+      setAiStatus(st);
+      // لو مفيش غير مزوّد واحد، المجلس مالوش معنى — نرجع للسريع.
+      if (st && !st.modes.includes('consensus')) setAiMode('fast');
+    });
+    return () => ac.abort();
+  }, [aiOn]);
   useEffect(() => { store.set('wisal.occ', occ); }, [occ]);
 
   const generate = (newSeed) => {
@@ -119,6 +133,30 @@ export default function App() {
     });
     setAiBusy(false);
     setAiResult(r);
+  };
+
+  const download = (filename, mime, content) => {
+    const url = URL.createObjectURL(new Blob([content], { type: mime }));
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const exportBackup = () => {
+    const b = buildBackup({ favs, occ, prefs: { relation: relationId, dialect, name } });
+    download(`wisal-backup-${new Date().toISOString().slice(0, 10)}.json`, 'application/json', JSON.stringify(b, null, 2));
+    setBackupMsg({ ok: true, text: 'اتنزّلت النسخة الاحتياطية.' });
+  };
+  const importBackup = async (file) => {
+    if (!file) return;
+    const r = parseBackup(await file.text());
+    if (!r.ok) { setBackupMsg({ ok: false, text: BACKUP_ERRORS[r.error] || 'الملف مش صالح.' }); return; }
+    const merged = mergeBackup({ favs, occ }, r.data);
+    setFavs(merged.favs); setOcc(merged.occ);
+    if (r.data.prefs.relation) setRelationId(r.data.prefs.relation);
+    if (r.data.prefs.dialect) setDialect(r.data.prefs.dialect);
+    if (r.data.prefs.name) setName(r.data.prefs.name);
+    setBackupMsg({ ok: true, text: `اتدمجت: ${r.data.favs.length} مفضّلة و${r.data.occ.length} مناسبة${r.dropped ? ` (اتشال ${r.dropped} عنصر مش صالح)` : ''}.` });
   };
 
   const toggleFav = (text) => setFavs((f) => (f.includes(text) ? f.filter((x) => x !== text) : [text, ...f].slice(0, 30)));
@@ -226,18 +264,31 @@ export default function App() {
               <p className="notice">
                 ⚠️ الزرار ده بيبعت <b>سياق الرسالة</b> للمزوّد (Claude / ChatGPT / Copilot) على السيرفر. مفيش إرسال لأي حد — الإرسال بإيدك في واتساب.
               </p>
+              {aiStatus === undefined && <p className="muted">بتأكد من الموديلات المتاحة...</p>}
+              {aiStatus === null && (
+                <p className="notice err">السيرفر مش متاح من هنا (تشغيل محلي من غير <code>vercel dev</code>). الاقتراحات المحلية شغّالة.</p>
+              )}
+              {aiStatus && aiStatus.configured === 0 && (
+                <p className="notice err">مفيش موديل متظبّط على السيرفر لسه. ضيف مفتاح في إعدادات Vercel. الاقتراحات المحلية شغّالة.</p>
+              )}
+              {aiStatus && aiStatus.configured > 0 && (
+                <p className="muted">
+                  متاح دلوقتي: {aiStatus.providers.map((p) => p.label).join(' · ')}
+                  {aiStatus.configured === 1 && ' — مجلس النماذج محتاج موديلين على الأقل.'}
+                </p>
+              )}
               <div className="row">
                 <Chips
                   label="الوضع"
                   options={[
                     { id: 'fast', label: 'سريع', emoji: '⚡' },
-                    { id: 'consensus', label: 'مجلس (3 نماذج + حكم)', emoji: '🧑‍⚖️' },
+                    ...(aiStatus && aiStatus.modes.includes('consensus') ? [{ id: 'consensus', label: `مجلس (${aiStatus.configured} نماذج + حكم)`, emoji: '🧑‍⚖️' }] : []),
                   ]}
                   value={aiMode}
                   onChange={setAiMode}
                 />
               </div>
-              <button className="btn block" onClick={askWithAI} disabled={aiBusy}>
+              <button className="btn block" onClick={askWithAI} disabled={aiBusy || !aiStatus || aiStatus.configured === 0}>
                 {aiBusy ? '⏳ بفكّر...' : '✨ اكتبلي بالذكاء'}
               </button>
               {aiResult && !aiResult.ok && (
@@ -302,6 +353,23 @@ export default function App() {
                 ))}
               </ul>
             )}
+        </section>
+
+        <section className="card" aria-label="النسخة الاحتياطية">
+          <h2>💾 نسخة احتياطية</h2>
+          <p className="muted">
+            نزّل مفضّلتك ومناسباتك كملف على جهازك، وارجّعها في أي وقت — حتى على موبايل تاني.
+            الملف بيتنزّل ويتفتح عندك بس، مفيش حاجة بتتبعت لأي سيرفر.
+          </p>
+          <div className="row">
+            <button className="btn" onClick={exportBackup}>⬇️ نزّل النسخة</button>
+            <label className="ghost file">
+              ⬆️ ارفع نسخة
+              <input type="file" accept="application/json,.json" hidden onChange={(e) => { importBackup(e.target.files[0]); e.target.value = ''; }} />
+            </label>
+            <button className="ghost" disabled={favs.length === 0} onClick={() => download('wisal-favorites.txt', 'text/plain', favsToText(favs))}>📄 المفضّلة كنص</button>
+          </div>
+          {backupMsg && <p className={'notice' + (backupMsg.ok ? '' : ' err')} role="status">{backupMsg.text}</p>}
         </section>
 
         <section className="card soft" aria-label="التطبيقات">

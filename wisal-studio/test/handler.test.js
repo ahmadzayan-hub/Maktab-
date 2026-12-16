@@ -19,10 +19,32 @@ const failProv = (id) => ({ id, label: id, complete: async () => { throw Object.
 const BRIEF = { relationId: 'partner_wife', intentId: 'longing', dialect: 'egyptian', name: 'سارة', context: '', length: 'warm', emoji: true };
 const post = (body, extra = {}) => ({ method: 'POST', body, headers: {}, ...extra });
 
-test('GET بيرجع 405', async () => {
-  const h = createHandler({ providers: [okProv('anthropic')] });
+test('GET بيرجع حالة المزوّدين من غير مفاتيح ولا نداء موديل', async () => {
+  const spy = { id: 'anthropic', label: 'Claude', model: 'claude-sonnet-5', complete: async () => { throw new Error('must not be called'); } };
+  const h = createHandler({ providers: [spy, okProv('openai')] });
   const res = mockRes();
   await h({ method: 'GET', headers: {} }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.configured, 2);
+  assert.deepEqual(res.body.modes, ['fast', 'consensus']);
+  assert.equal(res.body.providers[0].model, 'claude-sonnet-5');
+  assert.doesNotMatch(JSON.stringify(res.body), /key|token|secret/i);
+});
+
+test('GET: مزوّد واحد = وضع سريع بس، ومفيش مزوّد = فاضي', async () => {
+  let res = mockRes();
+  await createHandler({ providers: [okProv('openai')] })({ method: 'GET', headers: {} }, res);
+  assert.deepEqual(res.body.modes, ['fast']);
+  res = mockRes();
+  await createHandler({ env: {} })({ method: 'GET', headers: {} }, res);
+  assert.equal(res.body.configured, 0);
+  assert.deepEqual(res.body.modes, []);
+});
+
+test('PUT/DELETE بيرجع 405', async () => {
+  const h = createHandler({ providers: [okProv('anthropic')] });
+  const res = mockRes();
+  await h({ method: 'DELETE', headers: {} }, res);
   assert.equal(res.statusCode, 405);
 });
 

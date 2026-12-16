@@ -13,6 +13,17 @@ export function createHandler({ env = {}, fetchImpl, providers, now = () => Date
 
   return async function handler(req, res) {
     res.setHeader?.('cache-control', 'no-store');
+
+    // حالة المزوّدين: الواجهة بتسأل قبل ما المستخدم يضغط، فمتقولش "اكتبلي بالذكاء"
+    // وهو أصلاً مفيش مفتاح. بنرجّع الاسم والموديل بس — مفيش مفاتيح ولا نداء لأي موديل.
+    if (req.method === 'GET') {
+      const list = providers || providersFromEnv(env, fetchImpl);
+      return send(res, 200, {
+        configured: list.length,
+        providers: list.map((p) => ({ id: p.id, label: p.label, model: p.model || null })),
+        modes: list.length >= 2 ? ['fast', 'consensus'] : list.length === 1 ? ['fast'] : [],
+      });
+    }
     if (req.method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
 
     if (!rateOk(req, hits, now())) return send(res, 429, { error: 'rate_limited' });
