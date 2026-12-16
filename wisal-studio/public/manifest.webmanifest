@@ -1,0 +1,18 @@
+{
+  "name": "وصال Studio — رسائل دافئة لأقرب ناس",
+  "short_name": "وصال",
+  "description": "اكتب رسالة دافئة لأهلك وأصحابك. بتشتغل في المتصفح، ومتتثبّتش على الموبايل كتطبيق.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F8F5EF",
+  "theme_color": "#061827",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

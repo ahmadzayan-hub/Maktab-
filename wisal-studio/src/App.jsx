@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { askAI, AI_ERRORS } from './lib/ai.js';
 import {
   compose, whatsappLink, daysUntil,
   RELATIONS, INTENTS, DIALECTS, relationById,
@@ -70,6 +71,10 @@ export default function App() {
   const [seed, setSeed] = useState(() => Math.floor(Math.random() * 100000));
   const [items, setItems] = useState([]);
   const [favs, setFavs] = useState(() => store.get('wisal.favs', []));
+  const [aiOn, setAiOn] = useState(() => store.get('wisal.ai', false));
+  const [aiMode, setAiMode] = useState(() => store.get('wisal.aiMode', 'fast'));
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiResult, setAiResult] = useState(null);
   const [occ, setOcc] = useState(() => store.get('wisal.occ', []));
   const [occLabel, setOccLabel] = useState('');
   const [occDate, setOccDate] = useState('');
@@ -79,6 +84,8 @@ export default function App() {
   useEffect(() => { store.set('wisal.dialect', dialect); }, [dialect]);
   useEffect(() => { store.set('wisal.name', name); }, [name]);
   useEffect(() => { store.set('wisal.favs', favs); }, [favs]);
+  useEffect(() => { store.set('wisal.ai', aiOn); }, [aiOn]);
+  useEffect(() => { store.set('wisal.aiMode', aiMode); }, [aiMode]);
   useEffect(() => { store.set('wisal.occ', occ); }, [occ]);
 
   const generate = (newSeed) => {
@@ -102,6 +109,17 @@ export default function App() {
     .map((o) => ({ ...o, d: daysUntil(o.date) }))
     .filter((o) => o.d != null)
     .sort((a, b) => a.d - b.d), [occ]);
+
+  const askWithAI = async () => {
+    setAiBusy(true);
+    setAiResult(null);
+    const r = await askAI({
+      mode: aiMode,
+      brief: { relationId, intentId, dialect, name, context, length, emoji },
+    });
+    setAiBusy(false);
+    setAiResult(r);
+  };
 
   const toggleFav = (text) => setFavs((f) => (f.includes(text) ? f.filter((x) => x !== text) : [text, ...f].slice(0, 30)));
 
@@ -189,6 +207,71 @@ export default function App() {
           </section>
         </div>
 
+        <section className="card ai" aria-label="الذكاء الاصطناعي">
+          <div className="ai-head">
+            <h2>🧠 بالذكاء الاصطناعي <span className="muted">(اختياري)</span></h2>
+            <label className="switch">
+              <input type="checkbox" checked={aiOn} onChange={(e) => { setAiOn(e.target.checked); setAiResult(null); }} />
+              <span>{aiOn ? 'شغّال' : 'مقفول'}</span>
+            </label>
+          </div>
+          {!aiOn && (
+            <p className="muted">
+              الاقتراحات فوق محلية بالكامل. لو فعّلت الذكاء، سياق الرسالة (العلاقة والنيّة والاسم والملاحظة)
+              بيتبعت للمزوّد على السيرفر عشان يكتب صياغة أحسن. مفيش حاجة بتتبعت غير وانت ضاغط الزرار.
+            </p>
+          )}
+          {aiOn && (
+            <>
+              <p className="notice">
+                ⚠️ الزرار ده بيبعت <b>سياق الرسالة</b> للمزوّد (Claude / ChatGPT / Copilot) على السيرفر. مفيش إرسال لأي حد — الإرسال بإيدك في واتساب.
+              </p>
+              <div className="row">
+                <Chips
+                  label="الوضع"
+                  options={[
+                    { id: 'fast', label: 'سريع', emoji: '⚡' },
+                    { id: 'consensus', label: 'مجلس (3 نماذج + حكم)', emoji: '🧑‍⚖️' },
+                  ]}
+                  value={aiMode}
+                  onChange={setAiMode}
+                />
+              </div>
+              <button className="btn block" onClick={askWithAI} disabled={aiBusy}>
+                {aiBusy ? '⏳ بفكّر...' : '✨ اكتبلي بالذكاء'}
+              </button>
+              {aiResult && !aiResult.ok && (
+                <p className="notice err">{AI_ERRORS[aiResult.error] || AI_ERRORS.all_providers_failed}</p>
+              )}
+              {aiResult && aiResult.ok && (
+                <div className="ai-out">
+                  <p className="sug-text">{aiResult.text}</p>
+                  <p className="muted">
+                    بكتبها: <b>{aiResult.label}</b>
+                    {aiResult.mode === 'consensus' && aiResult.judge && (
+                      <> · اتختارت من {aiResult.candidates.length} اقتراحات
+                        {aiResult.judge.method === 'llm' ? ` (الحكم: ${aiResult.judge.by})` : ' (تقييم آلي)'}
+                        {aiResult.judge.reason ? ` — ${aiResult.judge.reason}` : ''}</>
+                    )}
+                  </p>
+                  <div className="sug-actions">
+                    <a className="btn" href={whatsappLink(aiResult.text)} target="_blank" rel="noopener noreferrer">📲 افتح في واتساب</a>
+                    <button className="ghost" onClick={() => navigator.clipboard?.writeText(aiResult.text)}>📋 نسخ</button>
+                  </div>
+                  {aiResult.mode === 'consensus' && aiResult.candidates.length > 1 && (
+                    <details className="cands">
+                      <summary>شوف كل الاقتراحات</summary>
+                      <ul>
+                        {aiResult.candidates.map((c) => <li key={c.provider}><b>{c.label}:</b> {c.text}</li>)}
+                      </ul>
+                    </details>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </section>
+
         <section className="card" aria-label="المناسبات">
           <h2>🎀 مناسبات جايّة</h2>
           <p className="muted">اكتب المناسبة وتاريخها (شهر-يوم) وهنحسبلك باقي كام يوم. متخزّنة على جهازك بس.</p>
@@ -236,8 +319,8 @@ export default function App() {
         <section className="card privacy" aria-label="الخصوصية">
           <h2>🔒 إيه اللي بيحصل لبياناتك هنا؟</h2>
           <ul>
-            <li><b>مفيش سيرفر.</b> الرسائل بتتألّف بكود شغّال في متصفحك، مفيش أي طلب شبكة بيتبعت.</li>
-            <li><b>مفيش ذكاء اصطناعي في الصفحة دي.</b> الصياغة من بنك جُمل محلي — عشان كده شغّالة من غير مفتاح ومن غير نت.</li>
+            <li><b>الاقتراحات المحلية مفيهاش أي طلب شبكة.</b> بتتألّف بكود شغّال في متصفحك.</li>
+            <li><b>الذكاء اختياري ومقفول بالافتراض.</b> لو فعّلته، سياق الرسالة بيتبعت للمزوّد على السيرفر وقت ما تضغط الزرار بس. مفاتيح المزوّدين على السيرفر — مش بتوصل للمتصفح أبداً.</li>
             <li><b>اللي بتكتبه</b> (الاسم، المناسبات، المفضّلة) بيتخزّن في متصفحك بس، وبيتمسح لو مسحت بيانات الموقع.</li>
             <li><b>الإرسال بإيدك.</b> زرار واتساب بيفتح المحادثة والرسالة جاهزة — إنت اللي بتدوس Send.</li>
           </ul>
